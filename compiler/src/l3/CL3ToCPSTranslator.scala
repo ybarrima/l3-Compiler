@@ -26,8 +26,18 @@ object CL3ToCPSTranslator extends (S.Tree => H.Program) {
         case S.App(fun : S.Tree, args : Seq[S.Tree]) =>
           val retC = Symbol.fresh("app_ret")
           val retV = Symbol.fresh("ret_value")
+          transform(fun, f =>
+            transformMany(args, as =>
+              H.LetC(Seq(H.Cnt(retC, Seq(retV), ctx(retV))),
+                H.AppF(f, retC, as))))
 
     }
-    
-    
+
+    // Translates a sequence of trees one at a time, collecting atoms,
+    // then calls ctx with all collected atoms.
+    def transformMany(trees: Seq[S.Tree], ctx: Seq[H.Atom] => H.Tree)(using Position): H.Tree =
+      trees match
+        case Seq() => ctx(Seq())
+        case t +: rest =>
+          transform(t, a => transformMany(rest, atoms => ctx(a +: atoms)))
 }
