@@ -10,3 +10,5 @@
 .metals/
 .idea/
 .vscode/
+.bloop/
+project/
