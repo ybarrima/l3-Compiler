@@ -7,3 +7,6 @@
 /vm/c/bin/
 /vm/rust/target/
 
+.metals/
+.idea/
+.vscode/
