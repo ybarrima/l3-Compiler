@@ -1,0 +1,10 @@
+;; In Emacs, open this file in -*- Scheme -*- mode
+
+(@byte-write 67)
+
+(letrec ((f (fun (n) (if (@= n 0) 65 (g (@- n 1)))))
+         (g (fun (n) (if (@= n 0) 66 (h (@- n 1)))))
+         (h (fun (n) (if (@= n 0) 67 (f (@- n 1))))))
+  (@byte-write (f 0))
+  (@byte-write (g 0))
+  (@byte-write (h 0)))

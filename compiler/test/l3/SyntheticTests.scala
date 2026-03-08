@@ -79,6 +79,14 @@ trait SyntheticTests {
       test("stmt-defrec (defrec …)"){ testSelfValidatingOutput }
       test("stmt-halt (halt …)"){ testSelfValidatingOutput }
     }
+
+    test("edge-cases") {
+      test("edge-zero-arg (0-arg and multi-arg funs)"){ testSelfValidatingOutput }
+      test("edge-test-as-value (test prims as values)"){ testSelfValidatingOutput }
+      test("edge-higher-order (closures and HOF)"){ testSelfValidatingOutput }
+      test("edge-mutual-rec (multi-way mutual recursion)"){ testSelfValidatingOutput }
+      test("edge-if-condition (complex if conditions)"){ testSelfValidatingOutput }
+    }
   }
 }
 

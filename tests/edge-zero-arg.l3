@@ -1,0 +1,12 @@
+;; In Emacs, open this file in -*- Scheme -*- mode
+
+(@byte-write 67)
+
+(letrec ((get-65 (fun () 65)))
+  (@byte-write (get-65)))
+
+((fun (x y z) (@byte-write y)) 1 66 99)
+
+(letrec ((get-val (fun () 67)))
+  (let ((result (get-val)))
+    (@byte-write result)))

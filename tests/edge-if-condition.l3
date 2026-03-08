@@ -1,0 +1,13 @@
+;; In Emacs, open this file in -*- Scheme -*- mode
+
+(@byte-write 68)
+
+(if 0  (@byte-write 65) (@byte-write 63))
+
+(if #u (@byte-write 66) (@byte-write 63))
+
+(let ((x #t) (y #f))
+  (if (if x #t y) (@byte-write 67) (@byte-write 63)))
+
+(let ((count 0))
+  (if (@= count 0) (@byte-write 68) (@byte-write 63)))

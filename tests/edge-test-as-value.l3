@@ -1,0 +1,15 @@
+;; In Emacs, open this file in -*- Scheme -*- mode
+
+(@byte-write 68)
+
+(let ((eq-result (@= 42 42)))
+  (if eq-result (@byte-write 65) (@byte-write 63)))
+
+(let ((lt-result (@< 5 3)))
+  (if lt-result (@byte-write 63) (@byte-write 66)))
+
+(let ((b (@= 10 10)))
+  (if (@= b #t) (@byte-write 67) (@byte-write 63)))
+
+(let ((flag (@int? 42)))
+  (@byte-write (if flag 68 63)))

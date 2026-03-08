@@ -1,0 +1,23 @@
+;; In Emacs, open this file in -*- Scheme -*- mode
+
+(@byte-write 69)
+
+(letrec ((make-adder (fun (x) (fun (y) (@+ x y)))))
+  (@byte-write ((make-adder 5) 60)))
+
+(letrec ((apply (fun (f x) (f x))))
+  (@byte-write (apply (fun (x) x) 66)))
+
+(let ((compose (fun (f g) (fun (x) (f (g x)))))
+      (add1 (fun (x) (@+ x 1)))
+      (add2 (fun (x) (@+ x 2))))
+  (@byte-write ((compose add1 add2) 64)))
+
+(let ((a 30) (b 38))
+  (let ((f (fun (x) (@+ (@+ a b) x))))
+    (@byte-write (f 0))))
+
+(letrec ((iter (fun (f n acc)
+                (if (@= n 0) acc (iter f (@- n 1) (f acc))))))
+  (let ((add1 (fun (x) (@+ x 1))))
+    (@byte-write (iter add1 4 65))))
