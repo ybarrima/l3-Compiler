@@ -11,4 +11,5 @@
 .idea/
 .vscode/
 .bloop/
-project/
+**/.bloop/
+**/.bsp/
