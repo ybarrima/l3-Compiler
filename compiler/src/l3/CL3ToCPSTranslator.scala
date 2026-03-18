@@ -95,10 +95,19 @@ object CL3ToCPSTranslator extends (S.Tree => H.Program) {
     def cond(tree: S.Tree, ct: Symbol, ce: Symbol): H.Tree = {
       given Position = tree.pos
       tree match
-        case S.If(e, S.Lit(L.BooleanLit(true)), S.Lit(L.BooleanLit(false))) =>
+        case S.If(e, S.Lit(L.BooleanLit(false)), S.Lit(L.BooleanLit(false))) =>
+          nonTail(e)(_ => H.AppC(ce, Seq()))
+
+        case S.If(e, S.Lit(l1), S.Lit(l2))
+            if l1 != L.BooleanLit(false) && l2 != L.BooleanLit(false) =>
+          nonTail(e)(_ => H.AppC(ct, Seq()))
+
+        case S.If(e, S.Lit(l), S.Lit(L.BooleanLit(false)))
+            if l != L.BooleanLit(false) =>
           cond(e, ct, ce)
 
-        case S.If(e, S.Lit(L.BooleanLit(false)), S.Lit(L.BooleanLit(true))) =>
+        case S.If(e, S.Lit(L.BooleanLit(false)), S.Lit(l))
+            if l != L.BooleanLit(false) =>
           cond(e, ce, ct)
 
         case S.If(e, thenE, S.Lit(L.BooleanLit(false))) =>
@@ -111,12 +120,12 @@ object CL3ToCPSTranslator extends (S.Tree => H.Program) {
           H.LetC(Seq(H.Cnt(ac, Seq(), cond(elseE, ct, ce))),
             cond(e, ce, ac))
 
-        case S.If(e, thenE, S.Lit(L.BooleanLit(true))) =>
+        case S.If(e, thenE, S.Lit(l)) if l != L.BooleanLit(false) =>
           val ac = Symbol.fresh("ac")
           H.LetC(Seq(H.Cnt(ac, Seq(), cond(thenE, ct, ce))),
             cond(e, ac, ct))
 
-        case S.If(e, S.Lit(L.BooleanLit(true)), elseE) =>
+        case S.If(e, S.Lit(l), elseE) if l != L.BooleanLit(false) =>
           val ac = Symbol.fresh("ac")
           H.LetC(Seq(H.Cnt(ac, Seq(), cond(elseE, ct, ce))),
             cond(e, ct, ac))
