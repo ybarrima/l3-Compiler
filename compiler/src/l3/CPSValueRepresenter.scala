@@ -9,7 +9,7 @@ import l3.{CPSValuePrimitive => CpsVP}
 import l3.{CPSTestPrimitive => CpsTp}
 
 object CPSValueRepresenter extends (H.Tree => L.Tree) {
-  def apply(tree: H.Tree): L.Tree = transform(tree)
+  def apply(tree: H.Tree): L.Tree = transform(tree)(emptySubst)
 
   // --- Helper: create a LetP with a fresh temporary name ---
   private def tempLetP(prim: CPSValuePrimitive, args: Seq[L.Atom])
@@ -19,48 +19,172 @@ object CPSValueRepresenter extends (H.Tree => L.Tree) {
   }
 
   // --- Main tree transformation ---
-  private def transform(tree: H.Tree): L.Tree = tree match {
-    case H.LetF(funs, body) =>
-      L.LetF(
-        funs.map(f => L.Fun(f.name, f.retC, f.args, transform(f.body))),
-        transform(body))
+  private def transform(tree: H.Tree)(implicit s: Subst[Symbol]): L.Tree =
+    tree match {
+      case H.LetF(funs, body) =>
+        transformLetF(funs, body)
 
-    case H.LetC(cnts, body) =>
-      L.LetC(
-        cnts.map(c => L.Cnt(c.name, c.args, transform(c.body))),
-        transform(body))
+      case H.LetC(cnts, body) =>
+        L.LetC(
+          cnts.map(c => L.Cnt(c.name, c.args, transform(c.body))),
+          transform(body))
 
-    case H.LetP(name, prim, args, body) =>
-      transformLetP(name, prim, args, transform(body))
+      case H.LetP(name, prim, args, body) =>
+        transformLetP(name, prim, args, transform(body))
 
-    case H.AppF(fun, retC, args) =>
-      L.AppF(transformAtom(fun), retC, args.map(transformAtom))
+      case H.AppF(fun, retC, args) =>
+        // Extract code ptr from closure[0], pass closure as first arg
+        val closureAtom = transformAtom(fun)
+        tempLetP(CpsVP.BlockGet, Seq(closureAtom, 0)) { codePtr =>
+          L.AppF(codePtr, retC, closureAtom +: args.map(transformAtom))
+        }
 
-    case H.AppC(cnt, args) =>
-      L.AppC(cnt, args.map(transformAtom))
+      case H.AppC(cnt, args) =>
+        L.AppC(cnt, args.map(transformAtom))
 
-    case H.If(prim, args, thenC, elseC) =>
-      transformIf(prim, args, thenC, elseC)
+      case H.If(prim, args, thenC, elseC) =>
+        transformIf(prim, args, thenC, elseC)
 
-    case H.Halt(arg) =>
-      tempLetP(CpsVP.ShiftRight, Seq(transformAtom(arg), 1)) { t =>
-        L.Halt(t)
+      case H.Halt(arg) =>
+        tempLetP(CpsVP.ShiftRight, Seq(transformAtom(arg), 1)) { t =>
+          L.Halt(t)
+        }
+    }
+
+  // --- Closure conversion for LetF ---
+  private def transformLetF(funs: Seq[H.Fun], body: H.Tree)
+                            (implicit s: Subst[Symbol]): L.Tree = {
+    val funNames = funs.map(_.name).toSet
+
+    // Free vars per function (exclude params, retC, and own name only)
+    // Sibling function names are kept as free vars (needed for mutual recursion)
+    val freeVarsOf: Map[Symbol, Seq[Symbol]] = funs.map { f =>
+      f.name -> (freeVariables(f.body) -- f.args - f.retC - f.name).toSeq
+    }.toMap
+
+    val workerNames: Map[Symbol, Symbol] =
+      funs.map(f => f.name -> Symbol.fresh(s"${f.name}_worker")).toMap
+    val envNames: Map[Symbol, Symbol] =
+      funs.map(f => f.name -> Symbol.fresh(s"${f.name}_env")).toMap
+
+    // Build closed functions: env as first param, extract free vars from env
+    val closedFuns = funs.map { f =>
+      val env = envNames(f.name)
+      val fv  = freeVarsOf(f.name)
+      val extractedNames = fv.map(_ => Symbol.fresh("fv"))
+
+      // Substitution: free vars -> extracted names, own name -> env
+      var bodySubst = subst(fv, extractedNames)
+      bodySubst = bodySubst + (f.name -> env)
+
+      val extractedBody = extractFreeVars(env, extractedNames, 1) {
+        transform(f.body)(bodySubst)
       }
+
+      L.Fun(workerNames(f.name), f.retC, env +: f.args, extractedBody)
+    }
+
+    // Wrap in LetF, allocate ALL closures first, then fill them, then body
+    L.LetF(closedFuns,
+      allocateAllClosures(funs, workerNames, freeVarsOf) {
+        fillAllClosures(funs, workerNames, freeVarsOf) {
+          transform(body)(s ++ funs.map(f => f.name -> f.name))
+        }
+      }
+    )
+  }
+
+  // Extract free vars from env block via BlockGet at slots 1, 2, ...
+  private def extractFreeVars(env: Symbol, names: Seq[Symbol], startSlot: Int)
+                              (body: => L.Tree): L.Tree = {
+    names.zipWithIndex.foldRight(body) { case ((name, idx), innerBody) =>
+      L.LetP(name, CpsVP.BlockGet, Seq(env, startSlot + idx), innerBody)
+    }
+  }
+
+  // Allocate all closure blocks (no filling yet)
+  private def allocateAllClosures(
+      funs: Seq[H.Fun],
+      workerNames: Map[Symbol, Symbol],
+      freeVarsOf: Map[Symbol, Seq[Symbol]]
+  )(body: => L.Tree): L.Tree = {
+    funs.foldRight(body) { (f, innerBody) =>
+      val closureSize = 1 + freeVarsOf(f.name).length
+      L.LetP(f.name, CpsVP.BlockAlloc,
+        Seq(BlockTag.Function, closureSize), innerBody)
+    }
+  }
+
+  // Fill all closure blocks (store code ptr + free vars)
+  private def fillAllClosures(
+      funs: Seq[H.Fun],
+      workerNames: Map[Symbol, Symbol],
+      freeVarsOf: Map[Symbol, Seq[Symbol]]
+  )(body: => L.Tree)(implicit s: Subst[Symbol]): L.Tree = {
+    funs.foldRight(body) { (f, innerBody) =>
+      tempLetP(CpsVP.BlockSet, Seq(f.name, 0, workerNames(f.name))) { _ =>
+        storeFreeVars(f.name, freeVarsOf(f.name), 1)(innerBody)
+      }
+    }
+  }
+
+  // Store free vars into closure block at slots 1, 2, ...
+  private def storeFreeVars(closure: Symbol, freeVars: Seq[Symbol], startSlot: Int)
+                           (body: => L.Tree)(implicit s: Subst[Symbol]): L.Tree = {
+    freeVars.zipWithIndex.foldRight(body) { case ((fv, idx), innerBody) =>
+      tempLetP(CpsVP.BlockSet, Seq(closure, startSlot + idx, s(fv))) { _ =>
+        innerBody
+      }
+    }
+  }
+
+  private def freeVariables(tree: H.Tree): Set[Symbol] = tree match {
+  case H.LetP(name, _, args, body) =>
+    freeVariables(body) - name ++ args.flatMap(freeAtom)
+
+  case H.LetC(cnts, body) =>
+    freeVariables(body) ++ cnts.flatMap(c =>
+      freeVariables(c.body) -- c.args)
+
+  case H.LetF(funs, body) =>
+    (freeVariables(body) ++ funs.flatMap(f => 
+      freeVariables(f.body) -- f.args - f.retC)) -- funs.map(_.name)
+
+  case H.AppF(fun, _, args) =>
+    freeAtom(fun) ++ args.flatMap(freeAtom)
+  
+  case H.AppC(cnt, args) =>
+    args.flatMap(freeAtom).toSet
+
+  case H.If(_, args, thenC, elseC) =>
+    args.flatMap(freeAtom).toSet
+  
+  case H.Halt(arg) =>
+    freeAtom(arg)
+  }
+
+
+
+  private def freeAtom(atom: H.Atom): Set[Symbol] = atom match {
+  case n: Symbol => Set(n)
+  case _         => Set.empty   // literals have no free variables
   }
 
   // --- Atom translation ---
-  private def transformAtom(atom: H.Atom): L.Atom = atom match {
-    case n: Symbol              => n
-    case CL3L.IntLit(i)        => (i.toInt << 1) | 1
-    case CL3L.CharLit(c)       => (c << 3) | 0x6
-    case CL3L.BooleanLit(true) => 26
-    case CL3L.BooleanLit(false)=> 10
-    case CL3L.UnitLit          => 2
-  }
+  private def transformAtom(atom: H.Atom)(implicit s: Subst[Symbol]): L.Atom =
+    atom match {
+      case n: Symbol              => s(n)   // apply substitution
+      case CL3L.IntLit(i)        => (i.toInt << 1) | 1
+      case CL3L.CharLit(c)       => (c << 3) | 0x6
+      case CL3L.BooleanLit(true) => 26
+      case CL3L.BooleanLit(false)=> 10
+      case CL3L.UnitLit          => 2
+    }
 
   // --- LetP translation (value primitives) ---
   private def transformLetP(name: Symbol, prim: L3ValuePrimitive,
-                            args: Seq[H.Atom], body: L.Tree): L.Tree = {
+                            args: Seq[H.Atom], body: L.Tree)
+                           (implicit s: Subst[Symbol]): L.Tree = {
     val lArgs = args.map(transformAtom)
 
     prim match {
@@ -237,7 +361,8 @@ object CPSValueRepresenter extends (H.Tree => L.Tree) {
 
   // --- If translation (test primitives) ---
   private def transformIf(prim: L3TestPrimitive, args: Seq[H.Atom],
-                          thenC: Symbol, elseC: Symbol): L.Tree = {
+                          thenC: Symbol, elseC: Symbol)
+                         (implicit s: Subst[Symbol]): L.Tree = {
     val lArgs = args.map(transformAtom)
 
     prim match {
