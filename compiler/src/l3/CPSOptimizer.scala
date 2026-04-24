@@ -214,32 +214,78 @@ object HighCPSOptimizer extends CPSOptimizer(HighCPSTreeModule)
   private given Conversion[L3Int, Literal] = IntLit.apply
   private given Conversion[Int, Literal] = L3Int.apply
 
-  protected val impure: ValuePrimitive => Boolean = ???
+  protected val impure: ValuePrimitive => Boolean =
+    Set(BlockSet, ByteRead, ByteWrite)
 
-  protected val unstable: ValuePrimitive => Boolean = ???
+  protected val unstable: ValuePrimitive => Boolean =
+    Set(BlockAlloc, BlockGet, ByteRead)
 
-  protected val blockAlloc: ValuePrimitive = ???
-  protected val blockTag: ValuePrimitive = ???
-  protected val blockLength: ValuePrimitive = ???
+  protected val blockAlloc: ValuePrimitive = BlockAlloc
+  protected val blockTag: ValuePrimitive = BlockTag
+  protected val blockLength: ValuePrimitive = BlockLength
 
-  protected val identity: ValuePrimitive = ???
+  protected val identity: ValuePrimitive = Id
 
-  protected val leftNeutral: Set[(Literal, ValuePrimitive)] = ???
-  protected val rightNeutral: Set[(ValuePrimitive, Literal)] = ???
+  protected val leftNeutral: Set[(Literal, ValuePrimitive)] =
+    Set((0, IntAdd), (1, IntMul),
+        (~0, IntBitwiseAnd), (0, IntBitwiseOr), (0, IntBitwiseXOr))
+  protected val rightNeutral: Set[(ValuePrimitive, Literal)] =
+    Set((IntAdd, 0), (IntSub, 0), (IntMul, 1), (IntDiv, 1),
+        (IntShiftLeft, 0), (IntShiftRight, 0),
+        (IntBitwiseAnd, ~0), (IntBitwiseOr, 0), (IntBitwiseXOr, 0))
 
-  protected val leftAbsorbing: Set[(Literal, ValuePrimitive)] = ???
-  protected val rightAbsorbing: Set[(ValuePrimitive, Literal)] = ???
+  protected val leftAbsorbing: Set[(Literal, ValuePrimitive)] =
+    Set((0, IntMul), (0, IntDiv), (0, IntMod),
+        (0, IntShiftLeft), (0, IntShiftRight),
+        (0, IntBitwiseAnd), (~0, IntBitwiseOr))
+  protected val rightAbsorbing: Set[(ValuePrimitive, Literal)] =
+    Set((IntMul, 0), (IntBitwiseAnd, 0), (IntBitwiseOr, ~0))
 
-  protected val sameArgReduce: PartialFunction[(ValuePrimitive, Atom), Atom] =
-    ???
+  protected val sameArgReduce: PartialFunction[(ValuePrimitive, Atom), Atom] = {
+    case (IntBitwiseAnd | IntBitwiseOr, a) => a
+    case (IntSub | IntMod | IntBitwiseXOr, _) => IntLit(L3Int(0))
+    case (IntDiv, _) => IntLit(L3Int(1))
+  }
 
-  protected val sameArgReduceC: PartialFunction[TestPrimitive, Boolean] = ???
+  protected val sameArgReduceC: PartialFunction[TestPrimitive, Boolean] = {
+    case IntLe | Eq => true
+    case IntLt => false
+  }
 
   protected val vEvaluator: PartialFunction[(ValuePrimitive, Seq[Atom]),
-                                            Literal] = ???
+                                            Literal] = {
+    case (IntAdd, Seq(IntLit(x), IntLit(y))) => x + y
+    case (IntSub, Seq(IntLit(x), IntLit(y))) => x - y
+    case (IntMul, Seq(IntLit(x), IntLit(y))) => x * y
+    case (IntDiv, Seq(IntLit(x), IntLit(y))) if y.toInt != 0 => x / y
+    case (IntMod, Seq(IntLit(x), IntLit(y))) if y.toInt != 0 => x % y
+
+    case (IntShiftLeft,  Seq(IntLit(x), IntLit(y))) => x << y
+    case (IntShiftRight, Seq(IntLit(x), IntLit(y))) => x >> y
+    case (IntBitwiseAnd, Seq(IntLit(x), IntLit(y))) => x & y
+    case (IntBitwiseOr,  Seq(IntLit(x), IntLit(y))) => x | y
+    case (IntBitwiseXOr, Seq(IntLit(x), IntLit(y))) => x ^ y
+
+    case (IntToChar, Seq(IntLit(x))) => CharLit(x.toInt)
+    case (CharToInt, Seq(CharLit(x))) => IntLit(L3Int(x))
+  }
 
   protected val cEvaluator: PartialFunction[(TestPrimitive, Seq[Atom]),
-                                            Boolean] = ???
+                                            Boolean] = {
+    case (IntLt, Seq(IntLit(x), IntLit(y))) => x < y
+    case (IntLe, Seq(IntLit(x), IntLit(y))) => x <= y
+    case (Eq,    Seq(x: CL3Literal, y: CL3Literal)) => x == y
+
+    case (IntP,  Seq(IntLit(_))) => true
+    case (IntP,  Seq(_: CL3Literal)) => false
+    case (CharP, Seq(CharLit(_))) => true
+    case (CharP, Seq(_: CL3Literal)) => false
+    case (BoolP, Seq(BooleanLit(_))) => true
+    case (BoolP, Seq(_: CL3Literal)) => false
+    case (UnitP, Seq(UnitLit)) => true
+    case (UnitP, Seq(_: CL3Literal)) => false
+    case (BlockP, Seq(_: CL3Literal)) => false
+  }
 }
 
 object FlatCPSOptimizer extends CPSOptimizer(FlatCPSTreeModule)
@@ -273,7 +319,7 @@ object FlatCPSOptimizer extends CPSOptimizer(FlatCPSTreeModule)
         (And, ~0), (Or, 0), (XOr, 0))
 
   protected val leftAbsorbing: Set[(Literal, ValuePrimitive)] =
-    Set((0, Mul), (0, Div),
+    Set((0, Mul), (0, Div), (0, Mod),
         (0, ShiftLeft), (0, ShiftRight),
         (0, And), (~0, Or))
   protected val rightAbsorbing: Set[(ValuePrimitive, Literal)] =
