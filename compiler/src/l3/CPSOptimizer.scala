@@ -67,7 +67,130 @@ abstract class CPSOptimizer[T <: SymbolicNames]
   private def shrink(tree: Tree): Tree =
     shrink(tree, State(census(tree)))
 
-  private def shrink(tree: Tree, s: State): Tree = ???
+  private def shrink(tree: Tree, s: State): Tree = tree match {
+    case LetP(name, prim, args, body) =>
+      val args1 = args map s.aSubst
+      tryDCE(name, prim, body, s)
+        .orElse(tryIdentity(name, prim, args1, body, s))
+        .orElse(tryFold(name, prim, args1, body, s))
+        .orElse(tryNeutralAbsorbing(name, prim, args1, body, s))
+        .orElse(trySameArg(name, prim, args1, body, s))
+        .orElse(tryCSE(name, prim, args1, body, s))
+        .getOrElse {
+          val s2 = if !impure(prim) && !unstable(prim)
+                   then s.withExp(name, prim, args1) else s
+          LetP(name, prim, args1, shrink(body, s2))
+        }
+
+    case LetC(cnts, body) =>
+      val s2 = s.withCnts(cnts)
+      val newBody = shrink(body, s2)
+      val keptCnts = cnts.filterNot(c => s.dead(c.name) || s.appliedOnce(c.name))
+      val newCnts  = keptCnts.map(c => Cnt(c.name, c.args, shrink(c.body, s2)))
+      if newCnts.isEmpty then newBody else LetC(newCnts, newBody)
+
+    case LetF(funs, body) =>
+      val s2 = s.withFuns(funs)
+      val newBody = shrink(body, s2)
+      val keptFuns = funs.filterNot(f => s.dead(f.name) || s.appliedOnce(f.name))
+      val newFuns  = keptFuns.map(f => Fun(f.name, f.retC, f.args, shrink(f.body, s2)))
+      if newFuns.isEmpty then newBody else LetF(newFuns, newBody)
+
+    case AppF(fun, retC, args) =>
+      val fun1  = s.aSubst(fun)
+      val retC1 = s.cSubst(retC)
+      val args1 = args map s.aSubst
+      tryShrinkInlineFun(fun1, retC1, args1, s)
+        .getOrElse(AppF(fun1, retC1, args1))
+
+    case AppC(cnt, args) =>
+      val cnt1  = s.cSubst(cnt)
+      val args1 = args map s.aSubst
+      tryShrinkInlineCnt(cnt1, args1, s)
+        .getOrElse(AppC(cnt1, args1))
+
+    case If(cond, args, thenC, elseC) =>
+      val args1  = args map s.aSubst
+      val thenC1 = s.cSubst(thenC)
+      val elseC1 = s.cSubst(elseC)
+      tryIfFold(cond, args1, thenC1, elseC1)
+        .getOrElse(If(cond, args1, thenC1, elseC1))
+
+    case Halt(arg) =>
+      Halt(s.aSubst(arg))
+  }
+
+  // ----- Shrinking rules: each returns Some(Tree) on success, None otherwise.
+
+  private def tryDCE(name: Name, prim: ValuePrimitive, body: Tree, s: State)
+      : Option[Tree] =
+    if s.dead(name) && !impure(prim) then Some(shrink(body, s)) else None
+
+  private def tryIdentity(name: Name, prim: ValuePrimitive, args: Seq[Atom],
+                          body: Tree, s: State): Option[Tree] =
+    if prim == identity then Some(shrink(body, s.withASubst(name, args.head)))
+    else None
+
+  private def tryFold(name: Name, prim: ValuePrimitive, args: Seq[Atom],
+                      body: Tree, s: State): Option[Tree] =
+    if vEvaluator.isDefinedAt((prim, args)) then
+      Some(shrink(body, s.withASubst(name, vEvaluator((prim, args)))))
+    else None
+
+  private def tryNeutralAbsorbing(name: Name, prim: ValuePrimitive,
+                                  args: Seq[Atom], body: Tree, s: State)
+      : Option[Tree] = args match {
+    case Seq(lit: Literal, a) if leftNeutral((lit, prim))    =>
+      Some(shrink(body, s.withASubst(name, a)))
+    case Seq(a, lit: Literal) if rightNeutral((prim, lit))   =>
+      Some(shrink(body, s.withASubst(name, a)))
+    case Seq(lit: Literal, _) if leftAbsorbing((lit, prim))  =>
+      Some(shrink(body, s.withASubst(name, lit)))
+    case Seq(_, lit: Literal) if rightAbsorbing((prim, lit)) =>
+      Some(shrink(body, s.withASubst(name, lit)))
+    case _ => None
+  }
+
+  private def trySameArg(name: Name, prim: ValuePrimitive, args: Seq[Atom],
+                         body: Tree, s: State): Option[Tree] = args match {
+    case Seq(a, b) if a == b && sameArgReduce.isDefinedAt((prim, a)) =>
+      Some(shrink(body, s.withASubst(name, sameArgReduce((prim, a)))))
+    case _ => None
+  }
+
+  private def tryCSE(name: Name, prim: ValuePrimitive, args: Seq[Atom],
+                     body: Tree, s: State): Option[Tree] =
+    if impure(prim) || unstable(prim) then None
+    else s.eInvEnv.get((prim, args))
+           .map(r => shrink(body, s.withASubst(name, r)))
+
+  private def tryIfFold(cond: TestPrimitive, args: Seq[Atom],
+                        thenC: Name, elseC: Name): Option[Tree] = {
+    val res: Option[Boolean] =
+      (if cEvaluator.isDefinedAt((cond, args))
+       then Some(cEvaluator((cond, args))) else None)
+      .orElse(args match {
+        case Seq(a, b) if a == b && sameArgReduceC.isDefinedAt(cond) =>
+          Some(sameArgReduceC(cond))
+        case _ => None
+      })
+    res.map(b => AppC(if b then thenC else elseC, Seq()))
+  }
+
+  private def tryShrinkInlineFun(fun: Atom, retC: Name, args: Seq[Atom],
+                                 s: State): Option[Tree] = fun match {
+    case n: Name if s.appliedOnce(n) =>
+      s.fEnv.get(n).map { f =>
+        shrink(f.body, s.withASubst(f.args, args).withCSubst(f.retC, retC))
+      }
+    case _ => None
+  }
+
+  private def tryShrinkInlineCnt(cnt: Name, args: Seq[Atom], s: State)
+      : Option[Tree] =
+    if s.appliedOnce(cnt) then
+      s.cEnv.get(cnt).map(c => shrink(c.body, s.withASubst(c.args, args)))
+    else None
 
   // (Non-shrinking) inlining
 
