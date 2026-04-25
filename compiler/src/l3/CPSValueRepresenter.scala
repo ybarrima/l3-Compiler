@@ -228,38 +228,30 @@ object CPSValueRepresenter extends (H.Tree => L.Tree) {
         }
 
       case L3VP.IntMod =>
-        // Untag both, mod, re-tag: ((n>>1) % (m>>1)) << 1 | 1
-        tempLetP(CpsVP.ShiftRight, Seq(lArgs(0), 1)) { t1 =>
-          tempLetP(CpsVP.ShiftRight, Seq(lArgs(1), 1)) { t2 =>
+        // (a-1) % (b-1) = 2n % 2m = 2(n%m), then | 1 to tag
+        tempLetP(CpsVP.Sub, Seq(lArgs(0), 1)) { t1 =>
+          tempLetP(CpsVP.Sub, Seq(lArgs(1), 1)) { t2 =>
             tempLetP(CpsVP.Mod, Seq(t1, t2)) { t3 =>
-              tempLetP(CpsVP.ShiftLeft, Seq(t3, 1)) { t4 =>
-                L.LetP(name, CpsVP.Or, Seq(t4, 1), body)
-              }
+              L.LetP(name, CpsVP.Or, Seq(t3, 1), body)
             }
           }
         }
 
       case L3VP.IntShiftLeft =>
-        // Untag both, shift, re-tag
-        tempLetP(CpsVP.ShiftRight, Seq(lArgs(0), 1)) { t1 =>
+        // (a-1) << (b>>1) = 2n << m = 2(n<<m), then | 1 to tag
+        tempLetP(CpsVP.Sub, Seq(lArgs(0), 1)) { t1 =>
           tempLetP(CpsVP.ShiftRight, Seq(lArgs(1), 1)) { t2 =>
             tempLetP(CpsVP.ShiftLeft, Seq(t1, t2)) { t3 =>
-              tempLetP(CpsVP.ShiftLeft, Seq(t3, 1)) { t4 =>
-                L.LetP(name, CpsVP.Or, Seq(t4, 1), body)
-              }
+              L.LetP(name, CpsVP.Or, Seq(t3, 1), body)
             }
           }
         }
 
       case L3VP.IntShiftRight =>
-        // Untag both, shift, re-tag
-        tempLetP(CpsVP.ShiftRight, Seq(lArgs(0), 1)) { t1 =>
-          tempLetP(CpsVP.ShiftRight, Seq(lArgs(1), 1)) { t2 =>
-            tempLetP(CpsVP.ShiftRight, Seq(t1, t2)) { t3 =>
-              tempLetP(CpsVP.ShiftLeft, Seq(t3, 1)) { t4 =>
-                L.LetP(name, CpsVP.Or, Seq(t4, 1), body)
-              }
-            }
+        // (a >> (b>>1)) | 1: avoid untagging LHS, just fix low bit
+        tempLetP(CpsVP.ShiftRight, Seq(lArgs(1), 1)) { t1 =>
+          tempLetP(CpsVP.ShiftRight, Seq(lArgs(0), t1)) { t2 =>
+            L.LetP(name, CpsVP.Or, Seq(t2, 1), body)
           }
         }
 
@@ -287,11 +279,8 @@ object CPSValueRepresenter extends (H.Tree => L.Tree) {
         }
 
       case L3VP.CharToInt =>
-        // Tagged char: (c<<3)|6. Tagged int: (c<<1)|1.
-        // (⟦c⟧ >> 2) | 1 = ((c<<3)|6)>>2 | 1 = (c<<1)|1
-        tempLetP(CpsVP.ShiftRight, Seq(lArgs(0), 2)) { t =>
-          L.LetP(name, CpsVP.Or, Seq(t, 1), body)
-        }
+        // ((c<<3)|6) >> 2 = (c<<1)|1 (low bit already set, no | 1 needed)
+        L.LetP(name, CpsVP.ShiftRight, Seq(lArgs(0), 2), body)
 
       // ---- I/O ----
 
@@ -304,11 +293,9 @@ object CPSValueRepresenter extends (H.Tree => L.Tree) {
         }
 
       case L3VP.ByteWrite =>
-        // Untag the integer, write byte, result is unit (2)
+        // Untag the integer, write byte (ByteWrite already returns unit)
         tempLetP(CpsVP.ShiftRight, Seq(lArgs(0), 1)) { t =>
-          tempLetP(CpsVP.ByteWrite, Seq(t)) { _ =>
-            L.LetP(name, CpsVP.Id, Seq(2), body)
-          }
+          L.LetP(name, CpsVP.ByteWrite, Seq(t), body)
         }
 
       // ---- Block operations ----
@@ -345,11 +332,9 @@ object CPSValueRepresenter extends (H.Tree => L.Tree) {
         }
 
       case L3VP.BlockSet =>
-        // Untag the index, set value, result is unit (2)
+        // Untag the index, set value (BlockSet already returns unit)
         tempLetP(CpsVP.ShiftRight, Seq(lArgs(1), 1)) { idx =>
-          tempLetP(CpsVP.BlockSet, Seq(lArgs(0), idx, lArgs(2))) { _ =>
-            L.LetP(name, CpsVP.Id, Seq(2), body)
-          }
+          L.LetP(name, CpsVP.BlockSet, Seq(lArgs(0), idx, lArgs(2)), body)
         }
 
       // ---- Identity ----
