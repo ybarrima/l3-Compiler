@@ -241,7 +241,49 @@ abstract class CPSOptimizer[T <: SymbolicNames]
       val funLimit = fibonacci(i)
       val cntLimit = i
 
-      def inlineT(tree: Tree)(using s: State): Tree = ???
+      def inlineT(tree: Tree)(using s: State): Tree = 
+        tree match {
+          case AppF(fun, retC, args) =>
+            fun match {
+              case fun_name: Name if s.fEnv.contains(fun_name) =>
+                val body = s.fEnv(fun_name).body
+                if size(body) <= funLimit then
+                  val local_s = s.withASubst(s.fEnv(fun_name).args, args)
+                             .withCSubst(s.fEnv(fun_name).retC, retC)
+                  copyT(body, local_s.aSubst, local_s.cSubst)
+                else AppF(fun, retC, args)
+              case _ => AppF(fun, retC, args)
+            }
+
+          case AppC(cnt, args) =>
+            cnt match {
+              case cnt_name: Name if s.cEnv.contains(cnt_name) =>
+                val body = s.cEnv(cnt_name).body
+                if size(body) <= cntLimit then
+                  val local_s = s.withASubst(s.cEnv(cnt_name).args, args)
+                  copyT(body, local_s.aSubst, local_s.cSubst)
+                else AppC(cnt, args)
+              case _ => AppC(cnt, args)
+            }
+
+          case LetF(funs, body) =>
+            val s2 = s.withFuns(funs)
+            val inlinedFuns = funs.map(f => Fun(f.name, f.retC, f.args, inlineT(f.body)(using s2)))
+            val s3 = s.withFuns(inlinedFuns)
+            LetF(inlinedFuns, inlineT(body)(using s3))
+          
+          case LetC(cnts, body) =>
+            val s2 = s.withCnts(cnts)
+            val inlinedCnts = cnts.map(c => Cnt(c.name, c.args, inlineT(c.body)(using s2)))
+            val s3 = s.withCnts(inlinedCnts)
+            LetC(inlinedCnts, inlineT(body)(using s3))
+            
+          case LetP(name, prim, args, body) =>
+            LetP(name, prim, args, inlineT(body))
+            
+          case If(_, _, _, _) | Halt(_) => tree
+            
+        }
 
       (i + 1, fixedPoint(inlineT(tree)(using State(census(tree))))(shrink))
     }
