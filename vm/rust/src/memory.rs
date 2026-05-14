@@ -1,11 +1,11 @@
 use crate::{L3Value, LOG2_VALUE_BYTES};
 
-const MAX_TAG : L3Value = 0xFF;
-const TAG_FREE_BLOCK : L3Value = 0x00;
+const MAX_TAG: L3Value = 0xFF;
+const TAG_FREE_BLOCK: L3Value = 0x00;
 
-const HEADER_SIZE : usize = 1;
-const MAX_BLOCK_SIZE : usize = 0xFF_FFFF;
-const FREE_LIST_BUCKETS : usize = 32;
+const HEADER_SIZE: usize = 1;
+const MAX_BLOCK_SIZE: usize = 0xFF_FFFF;
+const FREE_LIST_BUCKETS: usize = 32;
 
 pub struct Memory {
     content: Vec<L3Value>,
@@ -50,19 +50,25 @@ impl Memory {
         }
     }
 
-    pub fn allocate(&mut self, tag: L3Value, size: L3Value, root: usize,
-                    other_frame: usize)
-                    -> usize {
+    pub fn allocate(
+        &mut self,
+        tag: L3Value,
+        size: L3Value,
+        root: usize,
+        other_frame: usize,
+    ) -> usize {
         debug_assert!(0 <= tag && tag <= 0xFF);
         debug_assert!(0 <= size);
 
         let size = size as usize;
-        let mut block = self.free_list_pop_exact(size)
+        let mut block = self
+            .free_list_pop_exact(size)
             .or_else(|| self.free_list_pop_first_fit(size));
 
         if block.is_none() {
             self.collect(root, other_frame);
-            block = self.free_list_pop_exact(size)
+            block = self
+                .free_list_pop_exact(size)
                 .or_else(|| self.free_list_pop_first_fit(size));
         }
 
@@ -90,11 +96,12 @@ impl Memory {
         block
     }
 
-    pub fn copy(&mut self, block: usize, root: usize, other_frame: usize)
-                -> usize {
+    pub fn copy(&mut self, block: usize, root: usize, other_frame: usize) -> usize {
         let size = self.block_size(block);
         let copy = self.allocate(self.block_tag(block), size, root, other_frame);
-        for i in 0..(size as usize) { self[copy + i] = self[block + i] };
+        for i in 0..(size as usize) {
+            self[copy + i] = self[block + i]
+        }
         copy
     }
 
@@ -137,15 +144,19 @@ impl Memory {
         self[block - HEADER_SIZE] & MAX_BLOCK_SIZE as L3Value
     }
 
-    pub fn set_block_header(&mut self, block: usize, tag: L3Value, size: usize){
+    pub fn set_block_header(&mut self, block: usize, tag: L3Value, size: usize) {
         debug_assert!(0 <= tag && tag <= MAX_TAG);
         debug_assert!(size <= MAX_BLOCK_SIZE);
 
-        self[block - HEADER_SIZE] = (tag << 24 ) | (size as L3Value)
+        self[block - HEADER_SIZE] = (tag << 24) | (size as L3Value)
     }
 
     fn free_list_bucket_for(size: usize) -> usize {
-        if size < FREE_LIST_BUCKETS - 1 { size } else { FREE_LIST_BUCKETS - 1 }
+        if size < FREE_LIST_BUCKETS - 1 {
+            size
+        } else {
+            FREE_LIST_BUCKETS - 1
+        }
     }
 
     fn free_list_push(&mut self, block: usize, size: usize) {
@@ -156,10 +167,14 @@ impl Memory {
     }
 
     fn free_list_pop_exact(&mut self, size: usize) -> Option<usize> {
-        if size >= FREE_LIST_BUCKETS - 1 { return None; }
+        if size >= FREE_LIST_BUCKETS - 1 {
+            return None;
+        }
         let bucket = size;
         let head = self.free_list_heads[bucket];
-        if head == 0 { return None; }
+        if head == 0 {
+            return None;
+        }
         let next = self.free_list_next(head);
         self.free_list_heads[bucket] = next;
         self.set_free_list_next(head, 0);
@@ -170,7 +185,9 @@ impl Memory {
         let start = Self::free_list_bucket_for(size);
         for bucket in start..FREE_LIST_BUCKETS {
             let head = self.free_list_heads[bucket];
-            if head == 0 { continue; }
+            if head == 0 {
+                continue;
+            }
             if bucket < FREE_LIST_BUCKETS - 1 {
                 let next = self.free_list_next(head);
                 self.free_list_heads[bucket] = next;
@@ -229,7 +246,9 @@ impl Memory {
 
     fn mark_and_push(&mut self, block: usize, stack: &mut Vec<usize>) {
         let bit_index = block - self.heap_start;
-        if !self.bitmap_get(bit_index) { return; }
+        if !self.bitmap_get(bit_index) {
+            return;
+        }
         self.bitmap_clear(bit_index);
         stack.push(block);
     }
@@ -245,14 +264,22 @@ impl Memory {
     }
 
     fn value_to_heap_block(&self, value: L3Value) -> Option<usize> {
-        if value < 0 { return None; }
+        if value < 0 {
+            return None;
+        }
         let addr = value as usize;
         let mask = (1 << LOG2_VALUE_BYTES) - 1;
-        if addr & mask != 0 { return None; }
+        if addr & mask != 0 {
+            return None;
+        }
         let index = addr >> LOG2_VALUE_BYTES;
-        if !self.is_heap_index(index) { return None; }
+        if !self.is_heap_index(index) {
+            return None;
+        }
         let bit_index = index - self.heap_start;
-        if !self.bitmap_get(bit_index) { return None; }
+        if !self.bitmap_get(bit_index) {
+            return None;
+        }
         Some(index)
     }
 
@@ -309,8 +336,7 @@ impl Memory {
                 self.bitmap_set(bit_index);
                 if let Some(free_ix) = free_header {
                     let free_block = free_ix + HEADER_SIZE;
-                    self.set_block_header(free_block, TAG_FREE_BLOCK,
-                                          free_payload_size);
+                    self.set_block_header(free_block, TAG_FREE_BLOCK, free_payload_size);
                     if free_payload_size > 0 {
                         self.free_list_push(free_block, free_payload_size);
                     }
@@ -332,7 +358,7 @@ impl Memory {
     }
 }
 
-use std::ops::{ Index, IndexMut };
+use std::ops::{Index, IndexMut};
 
 impl Index<usize> for Memory {
     type Output = L3Value;
