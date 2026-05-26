@@ -16,7 +16,7 @@ CLANG_WARNING_FLAGS=-W				\
                     -Wno-c++98-compat		\
                     -Wno-gnu-label-as-value
 
-CFLAGS_COMMON=-std=c17 ${CLANG_WARNING_FLAGS}
+CFLAGS_COMMON=-std=c17 -D_GNU_SOURCE ${CLANG_WARNING_FLAGS}
 
 # Flags for debugging:
 CFLAGS_DEBUG=${CFLAGS_COMMON} ${CLANG_SAN_FLAGS} -g
@@ -24,7 +24,7 @@ CFLAGS_DEBUG=${CFLAGS_COMMON} ${CLANG_SAN_FLAGS} -g
 # Flags for maximum performance:
 CFLAGS_RELEASE=${CFLAGS_COMMON} -O3 -DNDEBUG -fomit-frame-pointer
 
-CFLAGS=${CFLAGS_DEBUG}
+CFLAGS=${CFLAGS_RELEASE}
 
 all: vm
 
